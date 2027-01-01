@@ -1,0 +1,25 @@
+x-base: &base
+  image: whoop-mcp-rs:local
+  build: .
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  mcp:
+    <<: *base
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      MCP_BIND: 0.0.0.0:8080
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+    volumes: ["./data:/app/data:ro"]
+    restart: unless-stopped
+  importer:
+    <<: *base
+    profiles: [cli]
+    command: ["sync"]
+    environment:
+      WHOOP_CLIENT_ID: ${WHOOP_CLIENT_ID:-}
+      WHOOP_CLIENT_SECRET: ${WHOOP_CLIENT_SECRET:-}
+    volumes: ["./data:/app/data", "./secrets:/app/secrets"]
