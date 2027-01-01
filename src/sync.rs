@@ -8,11 +8,25 @@ const TOKEN: &str = "secrets/token.json";
 const CALLBACK: &str = "http://localhost:8765/callback";
 
 fn lock() -> Result<fs::File> {
+    lock_at(std::path::Path::new("secrets/sync.lock"))
+}
+
+fn lock_at(path: &std::path::Path) -> Result<fs::File> {
+    // Windows LockFileEx does not accept an append-only handle.
     let file = fs::OpenOptions::new()
         .create(true)
-        .append(true)
-        .open("secrets/sync.lock")?;
-    file.try_lock().context("Another sync or login is active")?;
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .with_context(|| format!("Cannot open lock file {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => anyhow::bail!("Another sync or login is active"),
+        Err(fs::TryLockError::Error(err)) => {
+            return Err(err).with_context(|| format!("Cannot lock {}", path.display()));
+        }
+    }
     Ok(file)
 }
 fn client() -> Result<Client> {
@@ -259,6 +273,30 @@ async fn pull(db: SqlitePool, full: bool, c: Client, t: &mut Tokens, root: &str)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn exclusive_lock_releases_on_drop() -> Result<()> {
+        let path = env::temp_dir().join(format!("whoop-{}.lock", uuid::Uuid::new_v4()));
+        let first = lock_at(&path)?;
+        assert_eq!(
+            lock_at(&path).unwrap_err().to_string(),
+            "Another sync or login is active"
+        );
+        drop(first);
+        drop(lock_at(&path)?);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn io_error_preserves_cause() {
+        let path = env::temp_dir()
+            .join(uuid::Uuid::new_v4().to_string())
+            .join("sync.lock");
+        let err = lock_at(&path).unwrap_err();
+        assert!(err.downcast_ref::<std::io::Error>().is_some());
+        assert!(err.to_string().contains("Cannot open lock file"));
+    }
+
     use super::*;
     use axum::{Json, Router, extract::Query, routing::get};
     use serde_json::json;
