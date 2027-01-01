@@ -62,7 +62,7 @@ pub struct Compare {
     pub end_b: String,
     pub timezone: Option<String>,
 }
-fn zone(name: Option<String>) -> Result<Tz> {
+pub(crate) fn zone(name: Option<String>) -> Result<Tz> {
     name.as_deref()
         .unwrap_or("Europe/Warsaw")
         .parse()
@@ -81,7 +81,7 @@ fn day(s: Option<String>, tz: Tz) -> Result<Date> {
         |s| parse(&s),
     )
 }
-fn bounds(a: &str, b: &str) -> Result<(Date, Date)> {
+pub(crate) fn bounds(a: &str, b: &str) -> Result<(Date, Date)> {
     let (a, b) = (parse(a)?, parse(b)?);
     if b < a {
         return Err("End precedes start".into());
@@ -90,6 +90,14 @@ fn bounds(a: &str, b: &str) -> Result<(Date, Date)> {
 }
 fn timestamp(v: &V) -> Option<DateTime<Utc>> {
     v.as_str()?.parse().ok()
+}
+// Some WHOOP responses use fractions, while published examples use percentages.
+fn recorded_pct(raw: &V) -> Option<f64> {
+    let x = raw.as_f64()?;
+    if !(0.0..=100.0).contains(&x) {
+        return None;
+    }
+    Some(rounded(if x <= 1.0 { x * 100.0 } else { x }))
 }
 fn rounded(x: f64) -> f64 {
     (x * 100.).round() / 100.
@@ -148,7 +156,8 @@ impl Record {
                     out["workout_id"] = r["id"].clone();
                     out["sport"] = r["sport_name"].clone();
                     out["workout_strain"] = json!(number(&s["strain"]));
-                    out["recorded_pct"] = json!(number(&s["percent_recorded"]));
+                    out["recorded_raw"] = s["percent_recorded"].clone();
+                    out["recorded_pct"] = json!(recorded_pct(&s["percent_recorded"]));
                     out["distance_m"] = json!(number(&s["distance_meter"]));
                     out["altitude_gain_m"] = json!(number(&s["altitude_gain_meter"]));
                     out["duration_sec"] = json!(
@@ -610,6 +619,21 @@ mod tests {
             );
             assert_eq!(report["periods"][0]["end"], end);
             assert_eq!(report["periods"][1]["end"], "2027-01-04");
+        }
+    }
+    #[test]
+    fn recording_units() {
+        for (v, want) in [
+            (0., 0.),
+            (0.994, 99.4),
+            (1., 100.),
+            (96.5, 96.5),
+            (100., 100.),
+        ] {
+            assert_eq!(recorded_pct(&json!(v)), Some(want));
+        }
+        for v in [V::Null, json!(-5), json!(101)] {
+            assert_eq!(recorded_pct(&v), None);
         }
     }
     #[test]

@@ -1,0 +1,10 @@
+services:
+  mcp:
+    environment:
+      TEAMSTIC_JOURNAL: "1"
+    volumes:
+      - type: bind
+        source: ${JOURNAL_DIR:-./journal}
+        target: /app/journal
+        bind:
+          create_host_path: false

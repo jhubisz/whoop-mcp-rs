@@ -78,3 +78,54 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         child.terminate()
         child.wait()
+    assert not (data.parent/"journal").exists()
+    (data.parent/"journal").mkdir()
+    with sqlite3.connect(data/"whoop.db") as db:
+        db.executescript("create table owner(id,account);insert into owner values(1,'synthetic');")
+    original=(data/"whoop.db").read_bytes()
+    def reject(name, **args):
+        try:
+            client.call(name, **args)
+        except RuntimeError:
+            return
+        raise AssertionError("Unexpected success: " + name)
+    for run in range(2):
+        child=subprocess.Popen([exe,"http"],cwd=tmp,env=dict(os.environ,MCP_BIND=bind,MCP_AUTH_TOKEN=token,TEAMSTIC_JOURNAL="1"))
+        try:
+            for _ in range(80):
+                try:
+                    client.check(journal=True)
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.05)
+            else:
+                raise TimeoutError()
+            if run:
+                assert client.call("list_journal", **span)["total"]==1
+                break
+            annotations={t["name"]:t["annotations"] for t in client.send("tools/list")["tools"]}
+            assert not annotations["start_workout"]["readOnlyHint"]
+            assert annotations["list_journal"]["readOnlyHint"]
+            args=dict(session_id="test",title="demo",started_at=record["start"])
+            reject("start_workout", **args, whoop_workout_id="missing")
+            result=client.call("start_workout", **args)
+            reject("start_workout", **args)
+            def change(tool,rev,**params):
+                return client.call(tool,session_id="test",revision=rev,**params)
+            change("log_set",1,sets=[dict(exercise="curl",reps=9)])
+            reject("log_set", session_id="test",revision=1,sets=[dict(exercise="curl",reps=9)])
+            reject("log_set", session_id="test",revision=2,sets=[dict(exercise="curl",reps=8),dict(exercise="bad",reps=0)])
+            change("update_set",2,set_number=1,replacement=dict(exercise="curl",reps=8,weight_kg=10))
+            change("update_workout",3,title="new")
+            change("finish_workout",4,ended_at=record["end"])
+            change("link_workout",5,whoop_workout_id="unique")
+            item=client.call("get_journal_entry",session_id="test")
+            assert item["entry"]["revision"]==6 and item["summary"]["logged_external_volume_kg"]==80
+            assert item["whoop"]["workout_strain"]==9.5
+            reject("start_workout",session_id="duplicate",title="retry",whoop_workout_id="unique")
+            print("All 8 journal tools OK")
+        finally:
+            child.terminate()
+            child.wait()
+    assert original==(data/"whoop.db").read_bytes()
+    print("Journal restart OK, WHOOP database unchanged")

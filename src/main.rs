@@ -1,4 +1,5 @@
 mod analytics;
+mod journal;
 mod sync;
 use anyhow::{Result, ensure};
 use axum::{Router, extract::Request, http::StatusCode, middleware};
@@ -18,6 +19,8 @@ use subtle::ConstantTimeEq;
 #[derive(Clone)]
 struct Whoop {
     db: SqlitePool,
+    journal: Option<SqlitePool>,
+    router: rmcp::handler::server::router::tool::ToolRouter<Self>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -176,7 +179,7 @@ impl Whoop {
         analytics::compare(&self.db, p).await
     }
 }
-#[rmcp::tool_handler]
+#[rmcp::tool_handler(router = self.router)]
 impl ServerHandler for Whoop {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
@@ -238,7 +241,21 @@ async fn main() -> Result<()> {
     if write {
         return sync::run(db, cmd == "backfill").await;
     }
-    let server = Whoop { db };
+    let mut router = Whoop::tool_router();
+    let journal = match std::env::var("TEAMSTIC_JOURNAL").as_deref() {
+        Ok("1") => {
+            let pool = journal::open(&db).await?;
+            router = router + Whoop::journal_router();
+            Some(pool)
+        }
+        Ok("0") | Err(std::env::VarError::NotPresent) => None,
+        _ => anyhow::bail!("TEAMSTIC_JOURNAL must be 0 or 1"),
+    };
+    let server = Whoop {
+        db,
+        journal,
+        router,
+    };
     match cmd.as_str() {
         "http" => http(server).await?,
         "stdio" => {

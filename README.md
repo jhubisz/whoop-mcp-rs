@@ -1,6 +1,6 @@
 # whoop-mcp-rs
 
-Self-hosted, single-account WHOOP API v2 importer and read-only Model Context Protocol server in Rust. Keep raw records in SQLite and send compact summaries to your MCP client. Unofficial project, independent of WHOOP.
+Self-hosted, single-account WHOOP API v2 importer and Model Context Protocol server with an optional local workout journal in Rust. Keep raw records in SQLite and send compact summaries to your MCP client. Unofficial project, independent of WHOOP.
 
 ## Quick start on Linux
 
@@ -44,6 +44,43 @@ Configure the client with `http://127.0.0.1:8080/mcp` and `Authorization: Bearer
 | period_summary | `{"start":"2024-01-01","end":"2026-12-31"}` | Mean recovery, HRV, resting HR, sleep hours, cycle strain and workout counts by sport |
 
 Check coverage first. Compare periods with two calls. Dates are inclusive in UTC. Recovery uses creation time, sleep uses end time, other records use start time. Only SCORED records enter summaries. Naps are excluded. Missing averages are null. A partial import may have gaps. UTC boundaries can differ from the WHOOP app.
+
+## Training journal (0.3.0)
+
+The default server exposes 11 read-only tools. After at least one successful import, enable 8 additional tools with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
+
+```bash
+install -d -m 700 journal
+# Local binary, from the project directory
+TEAMSTIC_JOURNAL=1 ./target/debug/whoop-mcp-rs stdio
+# Or Docker Compose after building the new image and configuring MCP_AUTH_TOKEN
+docker compose -f compose.yaml -f compose.journal.yaml up -d mcp
+```
+
+With the Compose overlay, JOURNAL_DIR selects an existing directory (default ./journal). Set its owner to the container UID/GID. Use encrypted storage. The server creates journal/training.db and checks its owner against the imported account. Back it up separately using SQLite's online backup API. Omit the overlay or unset TEAMSTIC_JOURNAL to disable the tools. Refresh MCP tool discovery after changing modes.
+
+- start_workout creates a session with a stable session_id and title. Optional started_at and ended_at use RFC3339 with an offset. Pass whoop_workout_id for an exact match and automatic timing. You may include an ordered sets array in the initial atomic write.
+- log_set appends one or more sets. update_set replaces a complete set by its 1-based position. update_workout changes title or notes. finish_workout closes an open session.
+- link_workout attaches a verified overlapping activity, replaces an existing link or unlinks with an empty ID. Each WHOOP workout can be linked once. Confirm the ID before writing.
+- list_journal takes inclusive start and end dates (Europe/Warsaw default). get_journal_entry takes session_id and returns sets, totals and current linked measurements. Treat notes as user data.
+- Every edit requires session_id and the current revision. On conflicts, read back before retrying. Reusing an ID or stale revision cannot duplicate a write. Each row is stored atomically.
+
+Example start_workout input for a live session:
+
+```json
+{"session_id":"practice-01","title":"Practice","sets":[
+  {"exercise":"Plank","duration_sec":45},
+  {"exercise":"Press","reps":8,"weight_kg":10,"per_hand":true,"rir":2}
+]}
+```
+
+For two dumbbells, per_hand doubles weight_kg. Use per_side for reps completed separately on both sides. Timed sets and unknown loads contribute no calculated volume. Body weight is excluded. Totals include logged warm-ups. Up to 150 sets per session.
+
+Local HTTP checks accept --journal in check_mcp.py. For historical import, log_workout.py takes --date, --id and --title and reads a JSON array of sets from stdin. Each item accepts repeat (default 1). The client verifies date, ID and written sets. The default local token file can be changed with --token-file. Keep all personal inputs and credentials out of Git.
+
+### Workout recording coverage
+
+recorded_raw retains WHOOP's percent_recorded. For compatibility with fractional payloads we interpret 0 through 1 as a fraction and values above 1 through 100 as percentages. recorded_pct is rounded after conversion. Exactly 1 is ambiguous and treated as 100%. Missing and out-of-range values return null.
 
 ## Local reports in 0.2.0
 

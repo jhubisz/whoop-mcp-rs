@@ -11,6 +11,12 @@ TOOLS = {
 }
 
 
+JOURNAL_TOOLS = {
+    "start_workout", "log_set", "update_set", "update_workout", "finish_workout",
+    "link_workout", "get_journal_entry", "list_journal",
+}
+
+
 class LocalClient:
     def __init__(self, token, port=8080):
         self.port = port
@@ -57,13 +63,14 @@ class LocalClient:
         finally:
             conn.close()
 
-    def check(self):
+    def check(self, journal=False):
         discovery = self.send("server/discover")
         if "2026-07-28" not in discovery["supportedVersions"]:
             raise RuntimeError("Missing protocol version")
         names = {t["name"] for t in self.send("tools/list")["tools"]}
-        if TOOLS - names:
-            raise RuntimeError(f"Missing tools: {sorted(TOOLS - names)}")
+        required = TOOLS | JOURNAL_TOOLS if journal else TOOLS
+        if required - names:
+            raise RuntimeError(f"Missing tools: {sorted(required - names)}")
         print(f"MCP OK: {len(names)} tools")
 
     def call(self, name, **args):
@@ -75,12 +82,13 @@ class LocalClient:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--journal", action="store_true", help="Require all local journal tools")
     parser.add_argument("--date", help="Print workout details for a local YYYY-MM-DD")
     parser.add_argument("--token-file", type=Path,
                         default=Path("/srv/teamstic/config/mcp_auth_token"))
     args = parser.parse_args()
     client = LocalClient(args.token_file.read_text().strip())
-    client.check()
+    client.check(args.journal)
     if args.date:
         result = client.call("get_daily_overview", date=args.date)
         for workout in result["workouts"]:
