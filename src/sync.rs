@@ -75,6 +75,79 @@ async fn exchange(client: &Client, fields: [(&str, &str); 3]) -> Result<Tokens> 
     Ok(tokens)
 }
 
+fn authorization_url(id: &str, state: &str) -> Result<Url> {
+    let mut url = Url::parse("https://api.prod.whoop.com/oauth/oauth2/auth")?;
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", id),
+        ("state", state),
+        ("redirect_uri", CALLBACK),
+        ("response_type", "code"),
+        (
+            "scope",
+            "offline read:cycles read:workout read:sleep read:recovery",
+        ),
+    ]);
+    Ok(url)
+}
+
+fn callback_code(input: &str, expected: &str) -> Result<String> {
+    let redirect = Url::parse(input.trim())?;
+    ensure!(
+        redirect.as_str().split('?').next() == Some(CALLBACK),
+        "Unexpected callback"
+    );
+    ensure!(
+        redirect.fragment().is_none(),
+        "Unexpected callback fragment"
+    );
+    let mut state = None;
+    let mut code = None;
+    for (key, value) in redirect.query_pairs() {
+        match key.as_ref() {
+            "state" => ensure!(state.replace(value).is_none(), "Duplicate OAuth state"),
+            "code" => ensure!(code.replace(value).is_none(), "Duplicate OAuth code"),
+            _ => {}
+        }
+    }
+    let returned = state.context("Missing OAuth state")?;
+    if returned.strip_suffix(char::from(39)) == Some(expected) {
+        anyhow::bail!(
+            "OAuth state mismatch: callback has an extra trailing apostrophe. Start a fresh login. Do not edit the callback."
+        );
+    }
+    ensure!(
+        returned == expected,
+        "Invalid OAuth state. Start a fresh login."
+    );
+    Ok(code
+        .filter(|s| !s.is_empty())
+        .context("Missing code")?
+        .into_owned())
+}
+
+fn show_login(url: &Url) {
+    #[cfg(windows)]
+    if env::args().nth(2).as_deref() == Some("--open") {
+        // Keep the URL out of the PowerShell program and credentials out of the browser.
+        let opened = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Process -FilePath $env:WHOOP_AUTH_URL -ErrorAction Stop",
+            ])
+            .env("WHOOP_AUTH_URL", url.as_str())
+            .env_remove("WHOOP_CLIENT_SECRET")
+            .env_remove("MCP_AUTH_TOKEN")
+            .status();
+        if opened.is_ok_and(|s| s.success()) {
+            return;
+        }
+        eprintln!("Browser launch failed. Open the link manually.");
+    }
+    eprintln!("Open this URL in your browser:\n{url}");
+}
+
 pub async fn login() -> Result<()> {
     let _lock = lock()?;
     let state: String = uuid::Uuid::new_v4().as_bytes()[..8]
@@ -84,38 +157,17 @@ pub async fn login() -> Result<()> {
                 as char
         })
         .collect();
-    let mut url = Url::parse("https://api.prod.whoop.com/oauth/oauth2/auth")?;
-    url.query_pairs_mut().extend_pairs([
-        ("client_id", env::var("WHOOP_CLIENT_ID")?.as_str()),
-        ("redirect_uri", CALLBACK),
-        ("response_type", "code"),
-        (
-            "scope",
-            "offline read:cycles read:workout read:sleep read:recovery",
-        ),
-        ("state", &state),
-    ]);
-    eprintln!("Open {url}\nPaste the complete localhost redirect URL here:");
+    let url = authorization_url(&env::var("WHOOP_CLIENT_ID")?, &state)?;
+    show_login(&url);
+    eprintln!("Paste the complete localhost redirect URL here:");
     let mut input = String::new();
     std::io::stdin().read_line(&mut input)?;
-    let redirect = Url::parse(input.trim())?;
-    ensure!(
-        redirect.as_str().split('?').next() == Some(CALLBACK),
-        "Unexpected callback"
-    );
-    let pairs = redirect
-        .query_pairs()
-        .collect::<std::collections::HashMap<_, _>>();
-    ensure!(
-        pairs.get("state").is_some_and(|s| s == &state),
-        "Invalid state"
-    );
-    let code = pairs.get("code").context("Missing code")?;
+    let code = callback_code(&input, &state)?;
     exchange(
         &client()?,
         [
             ("grant_type", "authorization_code"),
-            ("code", code),
+            ("code", &code),
             ("redirect_uri", CALLBACK),
         ],
     )
@@ -273,6 +325,22 @@ async fn pull(db: SqlitePool, full: bool, c: Client, t: &mut Tokens, root: &str)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn exact_oauth_round_trip() -> Result<()> {
+        let expected = "Ab12_-cd";
+        let url = authorization_url("client", expected)?;
+        let state = url.query_pairs().find(|(k, _)| k == "state").unwrap().1;
+        assert_eq!(state, expected);
+        let callback = format!("{CALLBACK}?code=example%2Btest&state={state}");
+        assert_eq!(callback_code(&callback, expected)?, "example+test");
+        for suffix in ["%27", "'", "&state=other", "&code=other"] {
+            let err = callback_code(&format!("{callback}{suffix}"), expected).unwrap_err();
+            assert!(!err.to_string().contains("example"));
+        }
+        assert!(callback_code(&callback, "different").is_err());
+        Ok(())
+    }
+
     #[test]
     fn exclusive_lock_releases_on_drop() -> Result<()> {
         let path = env::temp_dir().join(format!("whoop-{}.lock", uuid::Uuid::new_v4()));
