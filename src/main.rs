@@ -4,7 +4,7 @@ use axum::{Router, extract::Request, http::StatusCode, middleware};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
-    model::{ServerCapabilities, ServerInfo},
+    model::{ServerCapabilities, ServerConfig},
     schemars, tool, tool_router,
     transport::{
         stdio,
@@ -85,8 +85,8 @@ impl Whoop {
 }
 #[rmcp::tool_handler]
 impl ServerHandler for Whoop {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 }
 async fn http(server: Whoop) -> Result<()> {
