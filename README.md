@@ -45,6 +45,34 @@ Configure the client with `http://127.0.0.1:8080/mcp` and `Authorization: Bearer
 
 Check coverage first. Compare periods with two calls. Dates are inclusive in UTC. Recovery uses creation time, sleep uses end time, other records use start time. Only SCORED records enter summaries. Naps are excluded. Missing averages are null. A partial import may have gaps. UTC boundaries can differ from the WHOOP app.
 
+## Local reports in 0.2.0
+
+Upgrade the binary or container with your existing database. No migration, backfill or new scopes are required. Refresh tool discovery after restarting the server. The two original tools above keep their UTC behavior.
+
+All nine new tools use inclusive local dates. Pass an IANA `timezone` such as `America/New_York` to override the default `Europe/Warsaw`. The time zone database is embedded at build time. Day queries default to today's date in the selected zone.
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| get_daily_overview | `{"date":"2026-03-29"}` | All four collections for a day |
+| get_workouts | `{"start":"2026-03-01","end":"2026-03-31","limit":10,"offset":0}` | Newest first, optional exact sport filter, next_offset for paging, limit 1–50 |
+| get_workout_details | `{"workout_id":"<id from get_workouts>"}` | Timing, HR, strain, kcal, distance, recording coverage and minutes in zones 0 through 5 in index order |
+| get_sleep_details | `{"date":"2026-03-29"}` | Sleep stages, need, shortfall and naps |
+| get_recovery_details | `{"date":"2026-03-29"}` | Recovery, HRV, resting pulse, blood oxygen and skin temperature |
+| get_daily_strain | `{"date":"2026-03-29"}` | Cycle boundaries, open status, strain, steps, energy and pulse |
+| get_baseline | `{"date":"2026-03-29","days":30}` | Prior 1–3650 calendar days excluding the given date, with sample standard deviations |
+| get_trends | `{"start":"2026-01-01","end":"2026-03-31","interval":"monthly"}` | Up to 104 monthly or weekly buckets. Weeks start Monday. First and last buckets are clipped |
+| compare_periods | `{"start_a":"2026-01-01","end_a":"2026-01-31","start_b":"2026-02-01","end_b":"2026-02-28"}` | Means, sample counts, activity counts and differences B minus A |
+
+Workouts use local start time and sleeps use local end time. Recovery and cycle dates use a linked main sleep's end when available. Fallbacks use recovery creation or cycle start. Check `date_basis`. A physiological cycle may cross midnight. Its strain is reported independently of individual workout strain.
+
+Details keep pending records. Missing measurements are null. Energy in kcal is kJ divided by 4.184. Sleep need includes the signed nap adjustment. Shortfall compares the individual sleep with that need. Disturbances are WHOOP's reported count.
+
+Aggregates use scored records, exclude naps and omit open cycles from cycle strain averages. Means are per observed record. Check sample counts for gaps. Missing days are never treated as zero-valued measurements. Standard deviations require two samples. Reports read a snapshot of the relevant collections into memory, intended for a single account.
+
+### Local deployment check
+
+Run `python3 check_mcp.py --token-file /path/to/token` on the server to check discovery on loopback port 8080. The file contains just the bearer token. Add `--date YYYY-MM-DD` to display that day's workout measurements in your terminal. Keep this output private.
+
 ## Docker Compose
 
 Create the directories and export the same three credentials as above. Use the same non-root identity as the host directory owner.

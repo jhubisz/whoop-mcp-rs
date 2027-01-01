@@ -1,6 +1,8 @@
 """Run after cargo build. No credentials or external network needed."""
 import json, os, pathlib, secrets, sqlite3, subprocess, tempfile, time, urllib.request, urllib.error, socket
 
+from check_mcp import LocalClient, TOOLS
+
 exe = pathlib.Path("target/debug/whoop-mcp-rs").resolve()
 def rpc(id, method, params):
     return json.dumps(dict(jsonrpc="2.0", id=id, method=method, params=params))
@@ -20,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         result=json.loads(child.stdout.readline())["result"]
         if i==2:
-            assert {t["name"] for t in result["tools"]}=={"coverage","period_summary"},result
+            assert {t["name"] for t in result["tools"]}==TOOLS,result
         if i==3:
             assert result["content"][0]["text"]=="[]", result
     child.stdin.close()
@@ -49,35 +51,30 @@ with tempfile.TemporaryDirectory() as tmp:
             assert response.status==200
             assert b"protocolVersion" in response.read()
         print("HTTP OK")
-        def modern(method, params, rid):
-            version = "2026-07-28"
-            headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-            headers.update({"MCP-Protocol-Version": version, "Mcp-Method": method})
-            if method == "tools/call":
-                headers["Mcp-Name"] = params["name"]
-            params["_meta"] = {
-                "io.modelcontextprotocol/protocolVersion": version,
-                "io.modelcontextprotocol/clientInfo": {"name": "smoke", "version": "1"},
-                "io.modelcontextprotocol/clientCapabilities": {},
-            }
-            post = urllib.request.Request(req.full_url, rpc(rid, method, params).encode(), headers)
-            with urllib.request.urlopen(post, timeout=5) as response:
-                if response.headers.get_content_type() == "text/event-stream":
-                    for line in response:
-                        if line.startswith(b"data:") and line[5:].strip():
-                            msg = json.loads(line[5:])
-                            if msg.get("id") == rid:
-                                return msg["result"]
-                    raise AssertionError("Missing SSE reply")
-                return json.load(response)["result"]
-
-        discovery = modern("server/discover", {}, 4)
-        assert "2026-07-28" in discovery["supportedVersions"], discovery
-        listing = modern("tools/list", {}, 5)
-        assert {t["name"] for t in listing["tools"]} == {"coverage", "period_summary"}
-        result = modern("tools/call", {"name": "coverage", "arguments": {}}, 6)
-        assert result["content"][0]["text"] == "[]", result
-        print("HTTP discovery, tools/list and coverage OK")
+        client = LocalClient(token, int(bind.split(":")[1]))
+        client.check()
+        assert client.call("coverage") == []
+        with sqlite3.connect(data/"whoop.db") as db:
+            row = dict(id="unique", sport_name="activity", start="2026-12-31T23:15:00Z",
+                       end="2027-01-01T00:15:00Z", score_state="SCORED",
+                       score=dict(strain=9.5, max_heart_rate=158))
+            db.execute("INSERT INTO records VALUES('workout','unique','2026-12-31',?)",
+                       (json.dumps(row),))
+        day = "2027-01-01"
+        span = dict(start=day, end=day)
+        assert client.call("period_summary", **span)["workouts"] == 0
+        record = client.call("get_daily_overview", date=day)["workouts"][0]
+        assert record["duration_sec"] == 3600 and record["max_bpm"] == 158
+        assert client.call("get_workouts", **span)["workouts"] == [record]
+        assert client.call("get_workout_details", workout_id="unique")["workout"] == record
+        assert client.call("get_daily_strain", date=day)["cycles"] == []
+        assert client.call("get_recovery_details", date=day)["recoveries"] == []
+        assert client.call("get_sleep_details", date=day)["sleeps"] == []
+        assert client.call("get_baseline", date=day)["baseline"]["workouts"] == 0
+        assert client.call("get_trends", interval="weekly", **span)["periods"][0]["workouts"] == 1
+        comp = client.call("compare_periods", start_a=day, end_a=day, start_b=day, end_b=day)
+        assert comp["mean_delta_b_minus_a"]["workout_strain"] == 0
+        print("All 11 tool calls OK")
     finally:
         child.terminate()
         child.wait()

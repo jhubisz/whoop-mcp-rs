@@ -1,3 +1,4 @@
+mod analytics;
 mod sync;
 use anyhow::{Result, ensure};
 use axum::{Router, extract::Request, http::StatusCode, middleware};
@@ -66,12 +67,14 @@ async fn summary(db: &SqlitePool, range: Range) -> Result<String> {
 #[tool_router]
 impl Whoop {
     #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
         description = "Return record counts, date coverage and last completed sync per WHOOP collection. Check before interpreting missing data."
     )]
     async fn coverage(&self) -> Result<String, String> {
         sqlx::query_scalar::<_,String>("SELECT json_group_array(json_object('collection',kind,'first',first_day,'last',last_day,'records',n,'synced_utc',synced)) FROM (select kind,min(day) first_day,max(day) last_day,count(*) n from records group by kind) left join sync_log using(kind)").fetch_one(&self.db).await.map_err(|_|"Database error".into())
     }
     #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
         description = "Aggregate scored WHOOP data over inclusive UTC dates. Sleep uses end, recovery creation, cycles and workouts start. Call twice for period comparisons. Empty averages are null."
     )]
     async fn period_summary(&self, Parameters(range): Parameters<Range>) -> Result<String, String> {
@@ -82,11 +85,103 @@ impl Whoop {
             .await
             .map_err(|_| "Database error".into())
     }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "All workouts, sleeps, recoveries and physiological cycles for one local day. Missing records return empty arrays. Default timezone Europe/Warsaw."
+    )]
+    async fn get_daily_overview(
+        &self,
+        Parameters(p): Parameters<analytics::Day>,
+    ) -> Result<String, String> {
+        analytics::daily(&self.db, p, None).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Paged workouts by inclusive local start dates, newest first. Includes IDs, timing, strain, HR, kcal and zones 0–5. Default timezone Europe/Warsaw."
+    )]
+    async fn get_workouts(
+        &self,
+        Parameters(p): Parameters<analytics::Workouts>,
+    ) -> Result<String, String> {
+        analytics::workouts(&self.db, p).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Single workout by ID from get_workouts. Zone array indexes 0 to 5 are minutes. Default timezone Europe/Warsaw."
+    )]
+    async fn get_workout_details(
+        &self,
+        Parameters(p): Parameters<analytics::Workout>,
+    ) -> Result<String, String> {
+        analytics::workout(&self.db, p).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Sleep ending on this date, including naps, stages, need, disturbances and shortfall in minutes. Default timezone Europe/Warsaw."
+    )]
+    async fn get_sleep_details(
+        &self,
+        Parameters(p): Parameters<analytics::Day>,
+    ) -> Result<String, String> {
+        analytics::daily(&self.db, p, Some("sleep")).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Recovery, HRV, resting pulse, skin temperature and SpO2 on wake date or creation date if unlinked. Default timezone Europe/Warsaw."
+    )]
+    async fn get_recovery_details(
+        &self,
+        Parameters(p): Parameters<analytics::Day>,
+    ) -> Result<String, String> {
+        analytics::daily(&self.db, p, Some("recovery")).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "WHOOP cycle strain on main wake date, falling back to cycle start. Open cycles can change. Default timezone Europe/Warsaw."
+    )]
+    async fn get_daily_strain(
+        &self,
+        Parameters(p): Parameters<analytics::Day>,
+    ) -> Result<String, String> {
+        analytics::daily(&self.db, p, Some("cycle")).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Means, sample standard deviations and counts for days before the selected date, excluding that date. Default timezone Europe/Warsaw."
+    )]
+    async fn get_baseline(
+        &self,
+        Parameters(p): Parameters<analytics::Baseline>,
+    ) -> Result<String, String> {
+        analytics::baseline(&self.db, p).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Inclusive local dates bucketed into Monday–Sunday weeks or calendar months, clipped at both ends. Up to 104 periods. Default timezone Europe/Warsaw."
+    )]
+    async fn get_trends(
+        &self,
+        Parameters(p): Parameters<analytics::Trends>,
+    ) -> Result<String, String> {
+        analytics::trends(&self.db, p).await
+    }
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Compare two inclusive local date ranges. Deltas are B minus A in original units or percentage points. Default timezone Europe/Warsaw."
+    )]
+    async fn compare_periods(
+        &self,
+        Parameters(p): Parameters<analytics::Compare>,
+    ) -> Result<String, String> {
+        analytics::compare(&self.db, p).await
+    }
 }
 #[rmcp::tool_handler]
 impl ServerHandler for Whoop {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            rmcp::model::Implementation::new("whoop-mcp-rs", env!("CARGO_PKG_VERSION")),
+        )
     }
 }
 async fn http(server: Whoop) -> Result<()> {
