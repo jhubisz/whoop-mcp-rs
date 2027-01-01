@@ -82,6 +82,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (data.parent/"journal").mkdir()
     with sqlite3.connect(data/"whoop.db") as db:
         db.executescript("create table owner(id,account);insert into owner values(1,'synthetic');")
+        for i in range(1,6):
+            def insert(kind, **fields):
+                db.execute("INSERT INTO records VALUES(?,?,?,?)",
+                           (kind,str(i),"2026-02-%02d"%i,json.dumps(fields)))
+            insert("workout",start=f"2026-02-0{i}T12:00:00Z",score_state="SCORED",score=dict(strain=i))
+            insert("sleep",id=str(i),nap=False,end=f"2026-02-0{i+1}T07:00:00Z")
+            insert("recovery",sleep_id=str(i),created_at="2026-03-01T10:00:00Z",
+                   score_state="SCORED",score=dict(recovery_score=90-i))
     original=(data/"whoop.db").read_bytes()
     def reject(name, **args):
         try:
@@ -100,6 +108,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     time.sleep(.05)
             else:
                 raise TimeoutError()
+            schemas={t["name"]:t["inputSchema"] for t in client.send("tools/list")["tools"]}
+            assert {"exercise","start","end","timezone"} <= schemas["get_exercise_history"]["properties"].keys()
             if run:
                 assert client.call("list_journal", **span)["total"]==1
                 break
@@ -123,7 +133,28 @@ with tempfile.TemporaryDirectory() as tmp:
             assert item["entry"]["revision"]==6 and item["summary"]["logged_external_volume_kg"]==80
             assert item["whoop"]["workout_strain"]==9.5
             reject("start_workout",session_id="duplicate",title="retry",whoop_workout_id="unique")
-            print("All 8 journal tools OK")
+            assert client.call("estimate_1rm",weight_kg=30,reps=10)["estimated_1rm_kg"]==40
+            reject("estimate_1rm",weight_kg=20,reps=13)
+            reject("get_exercise_history",start=day)
+            history=client.call("get_exercise_history",exercise="  CURL ",**span)
+            assert history["items"][0]["sets"][0]["estimated_1rm_kg"]==12.67,history
+            pr=client.call("get_personal_records")["items"][0]["records"]
+            assert pr["session_volume_kg"]["value"]==80
+            week=client.call("get_weekly_volume",**span)["items"][0]
+            assert week["week_start"]=="2026-12-28" and week["groups"]["biceps"]["reps"]==8
+            for i in range(1,6):
+                client.call("start_workout",session_id=f"day-{i}",title="demo",
+                            started_at=f"2026-02-0{i}T11:00:00Z",ended_at=f"2026-02-0{i}T12:00:00Z",
+                            sets=[dict(exercise="curl",reps=5,weight_kg=i,per_hand=True),
+                                  dict(exercise="test",duration_sec=60,warmup=True)])
+            report=client.call("get_recovery_correlation",start="2026-02-01",end="2026-02-05")
+            assert report["peak_workout_strain"]["pearson_r"]==-1,report
+            assert report["external_volume_kg"]["pearson_r"]==-1,report
+            assert report["work_sets"]["reason"]=="no_variation"
+            assert client.call("get_exercise_history",limit=1)["next_offset"]==1
+            assert client.call("get_personal_records")["total"]==2
+            assert client.call("get_personal_records",include_warmups=True)["total"]==3
+            print("All 13 journal tools OK")
         finally:
             child.terminate()
             child.wait()

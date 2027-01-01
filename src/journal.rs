@@ -1,4 +1,5 @@
 //! Optional single-account workout log. Only this pool can modify journal records.
+mod progress;
 use crate::{Whoop, analytics};
 use chrono::{DateTime, Utc};
 use rmcp::{handler::server::wrapper::Parameters, schemars, tool, tool_router};

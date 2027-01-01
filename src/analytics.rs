@@ -477,6 +477,37 @@ pub async fn trends(db: &SqlitePool, p: Trends) -> Result<String> {
     Ok(json!({"timezone":tz.name(),"periods":periods}).to_string())
 }
 
+// One snapshot, including the following morning even for the final requested day.
+#[derive(Default)]
+pub(crate) struct TrainingDay {
+    pub peak_strain: Option<f64>,
+    pub recoveries: Vec<f64>,
+}
+pub(crate) async fn training_days(db: &SqlitePool, tz: Tz) -> Result<HashMap<Date, TrainingDay>> {
+    let mut days = HashMap::<Date, TrainingDay>::new();
+    for r in load(db, tz, None).await? {
+        let s = r.score();
+        match r.kind.as_str() {
+            "workout" => {
+                if let Some(x) = s["strain"].as_f64().filter(|x| (0.0..=21.).contains(x)) {
+                    let peak = &mut days.entry(r.date).or_default().peak_strain;
+                    *peak = Some(peak.unwrap_or(x).max(x));
+                }
+            }
+            "recovery" if r.basis == "main_sleep_end" => {
+                if let Some(x) = s["recovery_score"]
+                    .as_f64()
+                    .filter(|x| (0.0..=100.).contains(x))
+                {
+                    days.entry(r.date).or_default().recoveries.push(x);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(days)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

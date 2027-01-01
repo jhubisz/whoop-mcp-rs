@@ -45,9 +45,9 @@ Configure the client with `http://127.0.0.1:8080/mcp` and `Authorization: Bearer
 
 Check coverage first. Compare periods with two calls. Dates are inclusive in UTC. Recovery uses creation time, sleep uses end time, other records use start time. Only SCORED records enter summaries. Naps are excluded. Missing averages are null. A partial import may have gaps. UTC boundaries can differ from the WHOOP app.
 
-## Training journal (0.3.0)
+## Training journal
 
-The default server exposes 11 read-only tools. After at least one successful import, enable 8 additional tools with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
+The default server exposes 11 read-only tools. After at least one successful import, enable 13 additional tools (8 journal operations and 5 reports) with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
 
 ```bash
 install -d -m 700 journal
@@ -77,6 +77,18 @@ Example start_workout input for a live session:
 For two dumbbells, per_hand doubles weight_kg. Use per_side for reps completed separately on both sides. Timed sets and unknown loads contribute no calculated volume. Body weight is excluded. Totals include logged warm-ups. Up to 150 sets per session.
 
 Local HTTP checks accept --journal in check_mcp.py. For historical import, log_workout.py takes --date, --id and --title and reads a JSON array of sets from stdin. Each item accepts repeat (default 1). The client verifies date, ID and written sets. The default local token file can be changed with --token-file. Keep all personal inputs and credentials out of Git.
+
+### Training reports in 0.4.0
+
+Existing journal deployments need only a rebuild, restart and MCP discovery refresh. No schema change or reimport. Run `python3 check_mcp.py --journal --progress` to exercise all five new tools without writes.
+
+Reports use completed journal entries by local start date. Pass both `start` and `end` (inclusive YYYY-MM-DD) or neither for all history. The default `timezone` is Europe/Warsaw. History, records and weekly reports take optional `exercise`, `include_warmups` (default false), `limit` (1–50, default 10) and `offset`. Use `next_offset` to continue. Exercise names ignore case and repeated whitespace. Use consistent names and distinguish equipment in the name.
+
+- `get_exercise_history` returns newest sessions first with sets, RIR, estimated 1RM and totals. One row per exercise and per_hand/per_side combination per session.
+- `get_personal_records` finds the best weight, repetitions, timed set, estimated 1RM and complete external session volume per variant in the selected window. Ties favor the newest session. A first observation sets a baseline.
+- `estimate_1rm` takes `weight_kg`, `reps` and optional `per_hand`. The same calculation appears in history and records. Singles use actual load. For 2–12 reps the Epley estimate is weight × (1 + reps/30). It assumes near-maximal effort and ignores RIR. Interpret cautiously, especially at higher repetitions. Results stay in the logged units per dumbbell or total. Repetitions per side stay single-sided for estimation.
+- `get_weekly_volume` groups by Monday and primary muscle group using a fixed Polish/English dictionary in src/journal/progress.rs. Each set counts once. Unknown names remain visible under unmapped. Weeks at range boundaries include only selected days. Missing weights are flagged. Explicit zero means no external load.
+- `get_recovery_correlation` pairs training days with exactly one scored recovery assigned to the next local date by main sleep end, even beyond the date filter. It reports Pearson r separately for peak scored WHOOP workout strain (all sports, no journal needed), total logged non-warmup sets and external kg on days with complete rep loads. Multiple sessions count as one day. Timed-only days have no volume. Missing mornings and ambiguous mornings are excluded. Fewer than five pairs or constant inputs return null. The threshold is a reporting rule, not statistical significance. Sleep, work stress and other confounders are uncontrolled.
 
 ### Workout recording coverage
 

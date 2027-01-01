@@ -14,6 +14,8 @@ TOOLS = {
 JOURNAL_TOOLS = {
     "start_workout", "log_set", "update_set", "update_workout", "finish_workout",
     "link_workout", "get_journal_entry", "list_journal",
+    "get_exercise_history", "get_personal_records", "estimate_1rm",
+    "get_weekly_volume", "get_recovery_correlation",
 }
 
 
@@ -83,12 +85,24 @@ class LocalClient:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--journal", action="store_true", help="Require all local journal tools")
+    parser.add_argument("--progress", action="store_true", help="Probe five read-only journal reports")
     parser.add_argument("--date", help="Print workout details for a local YYYY-MM-DD")
     parser.add_argument("--token-file", type=Path,
                         default=Path("/srv/teamstic/config/mcp_auth_token"))
     args = parser.parse_args()
     client = LocalClient(args.token_file.read_text().strip())
-    client.check(args.journal)
+    client.check(args.journal or args.progress)
+    if args.progress:
+        for tool in ("get_exercise_history", "get_personal_records", "get_weekly_volume"):
+            result = client.call(tool, limit=1)
+            print(f"{tool} OK ({result['total']} rows)")
+        if client.call("estimate_1rm", weight_kg=30, reps=10)["estimated_1rm_kg"] != 40:
+            raise RuntimeError("Unexpected estimate")
+        print("estimate_1rm OK")
+        result = client.call("get_recovery_correlation")
+        print("get_recovery_correlation OK")
+        for metric in ("peak_workout_strain", "work_sets", "external_volume_kg"):
+            print(f"  {metric}: {result[metric]['pairs']} pairs")
     if args.date:
         result = client.call("get_daily_overview", date=args.date)
         for workout in result["workouts"]:
