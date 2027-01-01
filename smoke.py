@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as tmp:
             insert("recovery",sleep_id=str(i),created_at="2026-03-01T10:00:00Z",
                    score_state="SCORED",score=dict(recovery_score=90-i))
     original=(data/"whoop.db").read_bytes()
-    def reject(name, **args):
+    def reject(name, /, **args):
         try:
             client.call(name, **args)
         except RuntimeError:
@@ -118,6 +118,8 @@ with tempfile.TemporaryDirectory() as tmp:
             schemas={t["name"]:t["inputSchema"] for t in client.send("tools/list")["tools"]}
             assert {"exercise","start","end","timezone"} <= schemas["get_exercise_history"]["properties"].keys()
             if run:
+                assert client.call("get_body_measurements")["total"] == 3
+                assert client.call("get_training_plan",plan_id="abc")["revision"] == 2
                 assert client.call("list_journal", **span)["total"]==1
                 break
             annotations={t["name"]:t["annotations"] for t in client.send("tools/list")["tools"]}
@@ -180,7 +182,43 @@ with tempfile.TemporaryDirectory() as tmp:
             assert advice()=="no_positive_external_load"
             client.call("log_set",session_id="lift-2",revision=2,sets=[dict(exercise="Press",reps=8)])
             assert advice()=="set_count_changed"
-            print("All 14 journal tools OK")
+            m = dict(measured_at="2020-01-01T22:30:00Z", metrics=dict(weight_kg=72.5))
+            def log(*rows):
+                return client.call("log_body_measurements", measurements=list(rows))
+            assert log(m)["inserted"] == 1
+            assert log(dict(m, measured_at="2020-01-01T23:30:00+01:00"))["duplicates"] == 1
+            other = dict(measured_at="2020-01-01T23:01:00Z", metrics=dict(waist_cm=80, weight_kg=73))
+            reject("log_body_measurements", measurements=[other, dict(m, metrics=dict(weight_kg=75))])
+            reject("log_body_measurements", measurements=[dict(other, metrics=dict(body_fat_pct=101))])
+            assert client.call("get_body_measurements")["total"] == 1
+            assert log(other, dict(other, measured_at="2020-01-02T09:00:00Z", metrics=dict(weight_kg=74)))["inserted"] == 2
+            assert client.call("get_body_measurements", morning_only=True)["total"] == 2
+            trend = client.call("get_body_trends", interval="weekly")
+            assert trend["overall"]["metrics"]["weight_kg"]["mean"] == 72.75
+            a, b = "2020-01-01", "2020-01-02"
+            diff = client.call("compare_body_periods", start_a=a,end_a=a,start_b=b,end_b=b)
+            assert diff["mean_delta_b_minus_a"] == {"weight_kg":0.5}
+            slot = dict(weekday=3, title="Strength", exercises=[dict(exercise="curl",sets=1,reps=8,weight_kg=5)])
+            plan = dict(plan_id="abc", name="demo", start=a, schedule=[slot])
+            assert client.call("create_training_plan", **plan)["revision"] == 1
+            reject("create_training_plan", **plan)
+            reject("update_training_plan", plan=plan, revision=2)
+            v2 = dict(plan,start="2020-01-08",schedule=[dict(slot, exercises=[dict(exercise="curl",sets=2)])])
+            assert client.call("update_training_plan",plan=v2,revision=1)["revision"] == 2
+            assert client.call("get_training_plan",plan_id="abc",revision=1)["plan"]["start"] == a
+            assert client.call("get_training_plan")["plans"][0]["revision"] == 2
+            for i in [1,8]:
+                client.call("start_workout",session_id=f"plan-{i}",title="strength",started_at=f"2020-01-0{i}T09:00:00Z",
+                            ended_at=f"2020-01-0{i}T09:30:00Z",sets=[dict(exercise="curl",reps=9,weight_kg=5),
+                            dict(exercise="curl",reps=8,weight_kg=5,warmup=True)])
+            report = client.call("get_plan_adherence",plan_id="abc",start=a,end="2020-01-15")
+            assert [r["status"] for r in report["sessions"]] == ["completed","partial","missed"],report
+            assert report["adherence_pct"] == 33.33
+            assert client.call("get_training_efficiency",session_id="test")["strain"] == 9.5
+            result = client.call("compare_workouts",session_id_a="plan-1",session_id_b="test")
+            assert result["a"]["kg_per_min"] == 1.5 and result["delta_b_minus_a"]["logged_external_volume_kg"] == 35
+            print("All 24 journal tools OK")
+
         finally:
             child.terminate()
             child.wait()

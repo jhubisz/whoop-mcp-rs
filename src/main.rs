@@ -245,7 +245,11 @@ async fn main() -> Result<()> {
     let journal = match std::env::var("TEAMSTIC_JOURNAL").as_deref() {
         Ok("1") => {
             let pool = journal::open(&db).await?;
-            router = router + Whoop::journal_router() + Whoop::progress_router();
+            router = router
+                + Whoop::journal_router()
+                + Whoop::progress_router()
+                + Whoop::body_router()
+                + Whoop::plans_router();
             Some(pool)
         }
         Ok("0") | Err(std::env::VarError::NotPresent) => None,

@@ -1,4 +1,6 @@
 //! Optional single-account workout log. Only this pool can modify journal records.
+mod body;
+mod plans;
 mod progress;
 use crate::{Whoop, analytics};
 use chrono::{DateTime, Utc};
@@ -37,6 +39,8 @@ async fn init(db: &SqlitePool, account: &str) -> anyhow::Result<()> {
             started TEXT NOT NULL,
             body TEXT NOT NULL CHECK(json_valid(body))
         );
+        CREATE TABLE IF NOT EXISTS body_log (at TEXT PRIMARY KEY NOT NULL, source TEXT NOT NULL, metrics TEXT NOT NULL CHECK(json_valid(metrics)));
+        CREATE TABLE IF NOT EXISTS plans (id TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL CHECK(json_valid(body)), PRIMARY KEY(id,revision));
         CREATE INDEX IF NOT EXISTS by_start ON workouts(started, session_id);").execute(&mut *tx).await?;
     sqlx::query("INSERT OR IGNORE INTO journal_owner VALUES (1,?)")
         .bind(account)

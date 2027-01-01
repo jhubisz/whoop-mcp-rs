@@ -8,3 +8,5 @@
 /secrets/
 /journal/
 __pycache__/
+
+*.csv

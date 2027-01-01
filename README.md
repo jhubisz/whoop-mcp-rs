@@ -45,6 +45,41 @@ Configure the client with `http://127.0.0.1:8080/mcp` and `Authorization: Bearer
 
 Check coverage first. Compare periods with two calls. Dates are inclusive in UTC. Recovery uses creation time, sleep uses end time, other records use start time. Only SCORED records enter summaries. Naps are excluded. Missing averages are null. A partial import may have gaps. UTC boundaries can differ from the WHOOP app.
 
+## Body measurements, plans and comparisons in 0.6.0
+
+Back up journal/training.db with the SQLite backup API before upgrading. Existing deployments with the journal enabled get two additional tables when the server starts. No new mounts, credentials or WHOOP sync are needed. Rebuild, restart, run `python3 check_mcp.py --journal --progress` and refresh tool discovery. The 10 additional tools only appear in journal mode (40 total).
+
+### FeelFit import
+
+Use Python 3.10+ and system timezone data. The helper accepts a Polish UTF-8 metric CSV (13 measurement headers, comma delimiter, DD/MM/YYYY HH:MM:SS), from a path or standard input. Example bounds are illustrative. Pick your own range and check the profile before applying. Filters cannot distinguish people with similar measurements.
+
+```bash
+python3 import_feelfit.py --min-kg 50 --max-kg 150 --require-bmi < export.csv
+# If the preview shows 12 expected unique readings
+python3 import_feelfit.py --min-kg 50 --max-kg 150 --require-bmi --expect 12 --apply < export.csv
+```
+
+Preview is offline and never writes. Apply requires an exact selected count, a loopback MCP server and its token via the same --token-file option as check_mcp.py. Earliest and latest days, counts and skipped rows are printed. Only timestamp and known numeric measurements reach MCP. Missing fields are omitted. Use --timezone to override Europe/Warsaw. Ambiguous or nonexistent times fail validation. Batches of 1–1000 selected readings are atomic. Exact retries are skipped by absolute timestamp and values, conflicting values abort the batch. Different instants remain distinct. After commit the helper verifies all values by reading back the selected date range. If verification fails, check server state before retrying.
+
+- `log_body_measurements` accepts e.g. `{"measurements":[{"measured_at":"2026-03-16T08:00:00+01:00","metrics":{"weight_kg":72.5,"waist_cm":81}}]}`. Other supported circumference keys include chest_cm, hips_cm, arm_cm, thigh_cm and neck_cm.
+- `get_body_measurements` and `get_body_trends` take optional inclusive start/end dates, timezone, morning_only (before local noon), limit and offset. Trends accept interval weekly (Monday) or monthly (default), with first available value per metric per local day. Different metrics can have different sample counts.
+- `compare_body_periods` takes start_a, end_a, start_b, end_b and optional timezone and morning_only. Deltas compare displayed daily means, B minus A.
+
+### Weekly plans
+
+Example input to `create_training_plan`:
+
+```json
+{"plan_id":"base","name":"Base","start":"2026-03-16","schedule":[
+  {"weekday":1,"title":"Upper","exercises":[{"exercise":"Row","sets":3,"reps":8,"weight_kg":10,"per_hand":true}]},
+  {"weekday":4,"title":"Mobility","exercises":[]}
+]}
+```
+
+- `get_training_plan` lists latest versions or returns a plan by plan_id and optional revision. `update_training_plan` takes the current revision and a complete plan object. Keep the ID and timezone, specify the same or a later start. The latest revision takes effect on its start date, superseding previous schedules from then on. Optional end dates are inclusive.
+- `get_plan_adherence` takes plan_id, start and end (up to 366 days). It matches completed sessions by local start day and title ignoring case and whitespace. Shifted workouts require a matching date. The best single matching session wins. Targets use minimum reps, external weight and duration where supplied. Per-hand and per-side flags must match. Warmups are excluded. Empty targets require attendance only. Future slots and unmatched slots today are pending. Adherence counts fully completed slots divided by due slots.
+- `get_training_efficiency` takes session_id. `compare_workouts` takes session_id_a and session_id_b. Both use working sets and total session duration including rests and warmups. Linked WHOOP strain and pulse are shown when scored. Unknown rep loads suppress kg/min. Compare similar exercise selection, technique and rest intervals. Density alone cannot measure strength.
+
 ## Recovery and progression in 0.5.0
 
 Upgrade the binary or container and refresh MCP discovery. There is no storage migration or new OAuth scope. Run `python3 check_mcp.py --journal --progress` with the journal enabled to probe the new reports without writing to either database.
@@ -66,7 +101,7 @@ With the journal enabled, `get_exercise_progression` takes e.g. `{"exercise":"Be
 
 ## Training journal
 
-The default server exposes 16 read-only tools. After at least one successful import, enable 14 additional tools (8 journal operations and 6 reports) with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
+The default server exposes 16 read-only tools. After at least one successful import, enable 24 additional tools with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
 
 ```bash
 install -d -m 700 journal
@@ -163,6 +198,7 @@ The MCP container gets only the data mount (read-only) and MCP configuration. Th
 cargo fmt --check
 cargo test --locked
 cargo build --locked
+python3 test_feelfit.py
 python3 smoke.py
 ```
 

@@ -14,6 +14,9 @@ TOOLS = {
 
 
 JOURNAL_TOOLS = {
+    "log_body_measurements", "get_body_measurements", "get_body_trends", "compare_body_periods",
+    "create_training_plan", "get_training_plan", "update_training_plan", "get_plan_adherence",
+    "compare_workouts", "get_training_efficiency",
     "get_exercise_progression", "start_workout", "log_set", "update_set", "update_workout", "finish_workout",
     "link_workout", "get_journal_entry", "list_journal",
     "get_exercise_history", "get_personal_records", "estimate_1rm",
@@ -77,7 +80,7 @@ class LocalClient:
             raise RuntimeError(f"Missing tools: {sorted(required - names)}")
         print(f"MCP OK: {len(names)} tools")
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         result = self.send("tools/call", name=name, arguments=args)
         if result.get("isError"):
             raise RuntimeError(result["content"][0]["text"])
@@ -95,6 +98,10 @@ if __name__ == "__main__":
     client = LocalClient(args.token_file.read_text().strip())
     client.check(args.journal or args.progress)
     if args.progress:
+        client.call("get_training_plan")
+        client.call("get_body_trends", limit=1)
+        counts = client.call("get_body_measurements", limit=1)
+        print(f"Body log OK: {counts['measurements']} readings, {counts['days']} days")
         for tool in ("get_recovery_drivers", "get_sleep_impact", "get_training_impact",
                      "get_training_readiness", "get_fatigue_trends"):
             client.call(tool)

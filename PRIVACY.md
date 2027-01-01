@@ -14,6 +14,8 @@ The app requests offline access so it can refresh its credentials when you run a
 
 When the operator enables the journal, authorized MCP clients can create, read and edit local sessions, titles, notes, exercise sets and links to imported workouts. Anyone with access to that instance's tools can use the enabled journal. This information stays separate from the imported WHOOP records and is not sent to WHOOP. Journal responses may include both your entries and measurements from a linked workout.
 
+Optional body logs store timestamps, source and numeric measurements. The FeelFit import helper reads a local CSV or standard input. It excludes device identifiers and sends selected measurements to the local journal server. Keep exports private and check for other household members before importing. Training plans retain schedule revisions and exercise targets. These records have the same access and retention rules as the journal.
+
 ## Storage and sharing
 
 The importer saves health records on the host in `data/whoop.db` and OAuth tokens in `secrets/token.json`. The optional journal is stored in `journal/training.db` with the account identifier and associated SQLite files. The app does not encrypt these files itself. Restrict access to the host and backups and use encrypted storage.
