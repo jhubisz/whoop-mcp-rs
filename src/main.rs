@@ -241,7 +241,7 @@ async fn main() -> Result<()> {
     if write {
         return sync::run(db, cmd == "backfill").await;
     }
-    let mut router = Whoop::tool_router();
+    let mut router = Whoop::tool_router() + Whoop::insights_router();
     let journal = match std::env::var("TEAMSTIC_JOURNAL").as_deref() {
         Ok("1") => {
             let pool = journal::open(&db).await?;

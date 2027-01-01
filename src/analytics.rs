@@ -1,4 +1,5 @@
 //! Local-calendar reporting over a read-only snapshot of WHOOP v2 records.
+mod insights;
 use chrono::{DateTime, Datelike, Days, NaiveDate as Date, Utc};
 use chrono_tz::Tz;
 use rmcp::schemars;
@@ -508,10 +509,69 @@ pub(crate) async fn training_days(db: &SqlitePool, tz: Tz) -> Result<HashMap<Dat
     Ok(days)
 }
 
+#[derive(Default)]
+pub(crate) struct Pairs {
+    points: Vec<(f64, f64)>,
+    missing: usize,
+}
+impl Pairs {
+    pub(crate) fn add(&mut self, x: f64, y: Option<f64>) {
+        if let Some(y) = y {
+            self.points.push((x, y))
+        } else {
+            self.missing += 1
+        }
+    }
+    pub(crate) fn report(&self) -> V {
+        let n = self.points.len();
+        let mut r = None;
+        let mut reason = None;
+        if n < 5 {
+            reason = Some("insufficient_pairs")
+        } else {
+            let (x, y) = self
+                .points
+                .iter()
+                .fold((0., 0.), |(a, b), (x, y)| (a + x, b + y));
+            let (mut xx, mut yy, mut xy) = (0., 0., 0.);
+            for (a, b) in &self.points {
+                let (u, v) = (a - x / n as f64, b - y / n as f64);
+                xx += u * u;
+                yy += v * v;
+                xy += u * v;
+            }
+            if self.points.iter().all(|p| p.0 == self.points[0].0)
+                || self.points.iter().all(|p| p.1 == self.points[0].1)
+            {
+                reason = Some("no_variation")
+            } else {
+                r = Some((xy / (xx * yy).sqrt()).clamp(-1., 1.))
+            }
+        }
+        json!({"pairs":n,"excluded_missing_or_ambiguous_morning":self.missing,"pearson_r":r,"reason":reason})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sync;
+    #[test]
+    fn pearson_limits() {
+        let mut p = Pairs::default();
+        p.add(0., None);
+        for i in 1..5 {
+            p.add(i as f64, Some(90. - i as f64));
+        }
+        assert_eq!(p.report()["reason"], "insufficient_pairs");
+        p.add(5., Some(85.));
+        assert_eq!(p.report()["pearson_r"], -1.);
+        for point in &mut p.points {
+            point.0 = 0.1;
+        }
+        assert_eq!(p.report()["reason"], "no_variation");
+    }
+
     async fn db() -> SqlitePool {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sync::schema(&db).await.unwrap();

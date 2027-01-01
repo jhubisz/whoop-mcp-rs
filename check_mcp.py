@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 
 TOOLS = {
+    "get_recovery_drivers", "get_sleep_impact", "get_training_impact",
+    "get_training_readiness", "get_fatigue_trends",
     "coverage", "period_summary", "get_daily_overview", "get_workouts",
     "get_workout_details", "get_sleep_details", "get_recovery_details",
     "get_daily_strain", "get_baseline", "get_trends", "compare_periods",
@@ -12,7 +14,7 @@ TOOLS = {
 
 
 JOURNAL_TOOLS = {
-    "start_workout", "log_set", "update_set", "update_workout", "finish_workout",
+    "get_exercise_progression", "start_workout", "log_set", "update_set", "update_workout", "finish_workout",
     "link_workout", "get_journal_entry", "list_journal",
     "get_exercise_history", "get_personal_records", "estimate_1rm",
     "get_weekly_volume", "get_recovery_correlation",
@@ -85,7 +87,7 @@ class LocalClient:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--journal", action="store_true", help="Require all local journal tools")
-    parser.add_argument("--progress", action="store_true", help="Probe five read-only journal reports")
+    parser.add_argument("--progress", action="store_true", help="Probe read-only journal and recovery reports")
     parser.add_argument("--date", help="Print workout details for a local YYYY-MM-DD")
     parser.add_argument("--token-file", type=Path,
                         default=Path("/srv/teamstic/config/mcp_auth_token"))
@@ -93,6 +95,12 @@ if __name__ == "__main__":
     client = LocalClient(args.token_file.read_text().strip())
     client.check(args.journal or args.progress)
     if args.progress:
+        for tool in ("get_recovery_drivers", "get_sleep_impact", "get_training_impact",
+                     "get_training_readiness", "get_fatigue_trends"):
+            client.call(tool)
+            print(f"{tool} OK")
+        client.call("get_exercise_progression", exercise="probe", target_reps=8)
+        print("get_exercise_progression OK")
         for tool in ("get_exercise_history", "get_personal_records", "get_weekly_volume"):
             result = client.call(tool, limit=1)
             print(f"{tool} OK ({result['total']} rows)")

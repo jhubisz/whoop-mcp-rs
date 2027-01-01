@@ -45,9 +45,28 @@ Configure the client with `http://127.0.0.1:8080/mcp` and `Authorization: Bearer
 
 Check coverage first. Compare periods with two calls. Dates are inclusive in UTC. Recovery uses creation time, sleep uses end time, other records use start time. Only SCORED records enter summaries. Naps are excluded. Missing averages are null. A partial import may have gaps. UTC boundaries can differ from the WHOOP app.
 
+## Recovery and progression in 0.5.0
+
+Upgrade the binary or container and refresh MCP discovery. There is no storage migration or new OAuth scope. Run `python3 check_mcp.py --journal --progress` with the journal enabled to probe the new reports without writing to either database.
+
+Five read-only tools are available even without a journal. Local dates default to Europe/Warsaw. Pass an IANA `timezone` to change it. Recovery requires one scored observation linked to a main sleep wake date. Gaps are omitted. These are exploratory associations subject to selection effects and confounding. They cannot establish causes, diagnose fatigue or determine whether exercise is safe.
+
+The first three tools take both inclusive `start` and `end` (YYYY-MM-DD) or neither for all available dates.
+
+- `get_recovery_drivers` ranks absolute Pearson correlations with wake-day Recovery for main sleep hours, performance, efficiency, prior cycle strain and prior peak workout strain. The range selects wake dates. Each factor uses available pairs, with a minimum of five and nonconstant values. Some metrics may overlap with inputs to Recovery. Compare sample counts before interpreting the order.
+- `get_sleep_impact` groups wake days by main sleep duration below 6, 6 to under 7, 7 to under 8 and 8+ hours. It reports mean Recovery and observation counts. Naps and days with multiple main sleeps are excluded.
+- `get_training_impact` groups local workout start days by highest strain below 7, 7 to under 11, 11 to under 15 and 15+. It looks up the following calendar morning even after the requested end date. Pending workouts exclude that day. A separate no_logged_workout group requires one scored closed WHOOP cycle mapped to a main sleep and no WHOOP workouts. Other activity may still have occurred.
+
+Two tools take an optional `date` (YYYY-MM-DD, default today). A delta requires at least half the days in each averaging window to have data for that metric.
+
+- `get_training_readiness` compares that morning's HRV, resting pulse, Recovery and sleep hours to the preceding 28 days, excluding the selected date.
+- `get_fatigue_trends` compares the 7, 28 and 90 days through the selected date with the immediately preceding windows of equal length. Includes closed cycle strain and per-metric coverage.
+
+With the journal enabled, `get_exercise_progression` takes e.g. `{"exercise":"Bench press","target_reps":8,"increment_kg":2.5}`. It checks the last two completed sessions per variant, excluding warmups. The heuristic requires distinct local dates, equal set counts, one constant positive load, more than the target repetitions in every set and no recorded RIR below one. Missing RIR is allowed. The optional available step must be 2–10% of the current load, per dumbbell for per_hand sets. Without a qualifying step the tool withholds an increase. Check technique, symptoms and equipment separately. No journal entry is modified.
+
 ## Training journal
 
-The default server exposes 11 read-only tools. After at least one successful import, enable 13 additional tools (8 journal operations and 5 reports) with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
+The default server exposes 16 read-only tools. After at least one successful import, enable 14 additional tools (8 journal operations and 6 reports) with a separate writable directory. Only trusted clients should have access. All clients sharing this instance, including through a tunnel, get the same journal permissions. Restrict the connector to your own account. The WHOOP database stays read-only for the server. No additional OAuth scopes or WHOOP writes are involved.
 
 ```bash
 install -d -m 700 journal
@@ -80,7 +99,7 @@ Local HTTP checks accept --journal in check_mcp.py. For historical import, log_w
 
 ### Training reports in 0.4.0
 
-Existing journal deployments need only a rebuild, restart and MCP discovery refresh. No schema change or reimport. Run `python3 check_mcp.py --journal --progress` to exercise all five new tools without writes.
+Existing journal deployments need only a rebuild, restart and MCP discovery refresh. No schema change or reimport. Run `python3 check_mcp.py --journal --progress` to exercise the reports without writes.
 
 Reports use completed journal entries by local start date. Pass both `start` and `end` (inclusive YYYY-MM-DD) or neither for all history. The default `timezone` is Europe/Warsaw. History, records and weekly reports take optional `exercise`, `include_warmups` (default false), `limit` (1–50, default 10) and `offset`. Use `next_offset` to continue. Exercise names ignore case and repeated whitespace. Use consistent names and distinguish equipment in the name.
 

@@ -74,7 +74,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert client.call("get_trends", interval="weekly", **span)["periods"][0]["workouts"] == 1
         comp = client.call("compare_periods", start_a=day, end_a=day, start_b=day, end_b=day)
         assert comp["mean_delta_b_minus_a"]["workout_strain"] == 0
-        print("All 11 tool calls OK")
+        assert client.call("get_sleep_impact")["groups"]=={}
+        assert client.call("get_training_impact")["excluded_missing_recovery"]==1
+        assert client.call("get_training_readiness",date=day)["metrics"]["hrv_ms"]["value"] is None
+        assert len(client.call("get_fatigue_trends",date=day)["windows"])==3
+        assert client.call("get_recovery_drivers")["factors"][0]["pearson_r"] is None
+        print("All 16 base tools OK")
     finally:
         child.terminate()
         child.wait()
@@ -87,7 +92,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 db.execute("INSERT INTO records VALUES(?,?,?,?)",
                            (kind,str(i),"2026-02-%02d"%i,json.dumps(fields)))
             insert("workout",start=f"2026-02-0{i}T12:00:00Z",score_state="SCORED",score=dict(strain=i))
-            insert("sleep",id=str(i),nap=False,end=f"2026-02-0{i+1}T07:00:00Z")
+            insert("sleep",id=str(i),nap=False,end=f"2026-02-0{i+1}T07:00:00Z",score_state="SCORED",
+                   score=dict(stage_summary=dict(total_light_sleep_time_milli=5*3600000,
+                              total_rem_sleep_time_milli=3600000,total_slow_wave_sleep_time_milli=3600000)))
             insert("recovery",sleep_id=str(i),created_at="2026-03-01T10:00:00Z",
                    score_state="SCORED",score=dict(recovery_score=90-i))
     original=(data/"whoop.db").read_bytes()
@@ -154,7 +161,26 @@ with tempfile.TemporaryDirectory() as tmp:
             assert client.call("get_exercise_history",limit=1)["next_offset"]==1
             assert client.call("get_personal_records")["total"]==2
             assert client.call("get_personal_records",include_warmups=True)["total"]==3
-            print("All 13 journal tools OK")
+            assert client.call("get_sleep_impact")["groups"]["7_to_under_8h"]["pairs"]==5
+            assert client.call("get_training_impact")["groups"]["under_7"]["mean_recovery_pct"]==87
+            assert client.call("get_recovery_drivers")["factors"][0]["pearson_r"]==-1
+            assert client.call("get_training_readiness",date="2026-02-06")["metrics"]["recovery_pct"]["value"]==85
+            reject("get_training_impact",start=day)
+            for i in [1,2]:
+                client.call("start_workout",session_id=f"lift-{i}",title="demo",
+                            started_at=f"2026-03-0{i}T11:00:00Z",ended_at=f"2026-03-0{i}T12:00:00Z",
+                            sets=[dict(exercise="press",weight_kg=40,reps=9,rir=2)])
+                report=client.call("get_exercise_progression",exercise="Press",target_reps=8,increment_kg=2)
+                assert report["variants"][0]["suggested_kg"]==(None if i==1 else 42)
+            assert client.call("get_exercise_progression",exercise="Press",target_reps=9,increment_kg=2)["variants"][0]["action"]=="hold"
+            def advice():
+                return client.call("get_exercise_progression",exercise="Press",target_reps=8,increment_kg=10)["variants"][0]["reason"]
+            assert advice()=="step_outside_range"
+            client.call("update_set",session_id="lift-2",revision=1,set_number=1,replacement=dict(exercise="Press",reps=9))
+            assert advice()=="no_positive_external_load"
+            client.call("log_set",session_id="lift-2",revision=2,sets=[dict(exercise="Press",reps=8)])
+            assert advice()=="set_count_changed"
+            print("All 14 journal tools OK")
         finally:
             child.terminate()
             child.wait()

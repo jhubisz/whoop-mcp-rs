@@ -191,8 +191,101 @@ impl Best {
         }
     }
 }
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Progression {
+    /// Exact logged exercise name, ignoring case and whitespace.
+    exercise: String,
+    /// Planned repetitions per set, per side where applicable.
+    target_reps: u32,
+    /// Smallest available increase in logged kg, per dumbbell if per_hand.
+    increment_kg: Option<f64>,
+    timezone: Option<String>,
+}
+fn progression(data: &Data, p: &Progression) -> Value {
+    let name = key(&p.exercise);
+    let mut variants = BTreeMap::<(bool, bool), Vec<(Date, Vec<&Set>)>>::new();
+    for (date, e) in &data.entries {
+        let mut session = BTreeMap::<_, Vec<_>>::new();
+        for s in &e.sets {
+            if s.warmup != Some(true) && key(&s.exercise) == name {
+                session
+                    .entry((s.per_hand == Some(true), s.per_side == Some(true)))
+                    .or_default()
+                    .push(s);
+            }
+        }
+        for (k, v) in session {
+            let history = variants.entry(k).or_default();
+            if history.len() < 2 {
+                history.push((*date, v))
+            }
+        }
+    }
+    let mut reports = vec![];
+    for ((hand, side), history) in variants {
+        let (date, latest) = &history[0];
+        let kg = latest[0].weight_kg;
+        let mut next = None;
+        let mut action = "hold";
+        let reason = if history.len() < 2 || *date == history[1].0 {
+            "need_two_distinct_training_days"
+        } else if history[1].1.len() != latest.len() {
+            "set_count_changed"
+        } else if let Some(w) = kg.filter(|x| *x > 0.) {
+            let mut sets = history.iter().flat_map(|(_, sets)| sets);
+            if sets.clone().any(|s| s.weight_kg != kg || s.reps.is_none()) {
+                "mixed_or_missing_load_or_reps"
+            } else if sets.clone().any(|s| s.reps <= Some(p.target_reps)) {
+                "target_not_exceeded_in_every_set"
+            } else if sets.any(|s| s.rir.is_some_and(|r| r < 1.)) {
+                "low_logged_reserve"
+            } else if let Some(step) = p.increment_kg {
+                if !(0.02..=0.1).contains(&(step / w)) || w + step > 5000. {
+                    "step_outside_range"
+                } else {
+                    next = Some(round(w + step));
+                    action = "consider_increase";
+                    "two_consistent_sessions"
+                }
+            } else {
+                "provide_available_increment_kg"
+            }
+        } else {
+            "no_positive_external_load"
+        };
+        let sessions=history.iter().map(|(d,sets)|json!({"date":d.to_string(),"sets":sets.iter().map(|s|json!({"kg":s.weight_kg,"reps":s.reps,"rir":s.rir})).collect::<Vec<_>>()})).collect::<Vec<_>>();
+        reports.push(json!({"per_hand":hand,"per_side":side,"sessions":sessions,"action":action,"reason":reason,"suggested_kg":next}));
+    }
+    json!({"exercise":name,"target_reps":p.target_reps,"timezone":data.tz.name(),"variants":reports,"note":"Heuristic only. Check technique, symptoms and available equipment before changing weight."})
+}
+
 #[tool_router(router=progress_router,vis="pub(crate)")]
 impl Whoop {
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Compare the last two completed sessions per exercise variant against a planned rep target. Optional equipment step in logged kg. Conservative heuristic, no changes to journal."
+    )]
+    async fn get_exercise_progression(&self, Parameters(p): Parameters<Progression>) -> Reply {
+        if !valid_text(&p.exercise, 120)
+            || !(1..=100000).contains(&p.target_reps)
+            || p.increment_kg.is_some_and(|x| !(0.01..=5000.).contains(&x))
+        {
+            return Err(
+                "Supply a valid exercise, positive target reps and optional positive kg step"
+                    .into(),
+            );
+        }
+        let data = Period {
+            start: None,
+            end: None,
+            timezone: p.timezone.clone(),
+        }
+        .data(self)
+        .await?;
+        Ok(progression(&data, &p).to_string())
+    }
+
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         description = "Completed exercise history newest first, one row per session and variant. Epley estimates in logged kg (per dumbbell if per_hand). Optional inclusive local dates. Excludes warmups by default."
@@ -385,49 +478,7 @@ fn muscle(name: &str) -> &'static str {
         _ => "unmapped",
     }
 }
-#[derive(Default)]
-struct Pairs {
-    points: Vec<(f64, f64)>,
-    missing: usize,
-}
-impl Pairs {
-    fn add(&mut self, x: f64, y: Option<f64>) {
-        if let Some(y) = y {
-            self.points.push((x, y))
-        } else {
-            self.missing += 1
-        }
-    }
-    fn report(&self) -> Value {
-        let n = self.points.len();
-        let mut r = None;
-        let mut reason = None;
-        if n < 5 {
-            reason = Some("insufficient_pairs")
-        } else {
-            let (x, y) = self
-                .points
-                .iter()
-                .fold((0., 0.), |(a, b), (x, y)| (a + x, b + y));
-            let (mut xx, mut yy, mut xy) = (0., 0., 0.);
-            for (a, b) in &self.points {
-                let (u, v) = (a - x / n as f64, b - y / n as f64);
-                xx += u * u;
-                yy += v * v;
-                xy += u * v;
-            }
-            if self.points.iter().all(|p| p.0 == self.points[0].0)
-                || self.points.iter().all(|p| p.1 == self.points[0].1)
-            {
-                reason = Some("no_variation")
-            } else {
-                r = Some((xy / (xx * yy).sqrt()).clamp(-1., 1.))
-            }
-        }
-        json!({"pairs":n,"excluded_missing_or_ambiguous_morning":self.missing,"pearson_r":r,"reason":reason})
-    }
-}
-
+use analytics::Pairs;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,20 +500,5 @@ mod tests {
         assert_eq!(t.reps, 16);
         assert_eq!(t.kg, 320.);
         assert_eq!(set.max_estimate(), Some(12.67));
-    }
-    #[test]
-    fn pearson_limits() {
-        let mut p = Pairs::default();
-        p.add(0., None);
-        for i in 1..5 {
-            p.add(i as f64, Some(90. - i as f64));
-        }
-        assert_eq!(p.report()["reason"], "insufficient_pairs");
-        p.add(5., Some(85.));
-        assert_eq!(p.report()["pearson_r"], -1.);
-        for point in &mut p.points {
-            point.0 = 0.1;
-        }
-        assert_eq!(p.report()["reason"], "no_variation");
     }
 }
