@@ -4,7 +4,7 @@ Self-hosted, single-account WHOOP API v2 importer and read-only Model Context Pr
 
 ## Quick start on Linux
 
-Register a personal app in the [WHOOP Developer Dashboard](https://developer-dashboard.whoop.com/). Configure the exact redirect URI `http://localhost:8765/callback` and enable `offline read:cycles read:recovery read:sleep read:workout`. See [OAuth](https://developer.whoop.com/docs/developing/oauth/).
+Register a personal app in the [WHOOP Developer Dashboard](https://developer-dashboard.whoop.com/). Configure the exact redirect URI `http://localhost:8765/callback` and select `read:recovery`, `read:cycles`, `read:sleep` and `read:workout` in the dashboard. Leave profile, body measurements and webhooks disabled. The `login` command adds `offline` to the OAuth authorization URL automatically to request a refresh token. There is no separate dashboard checkbox for it. See [OAuth](https://developer.whoop.com/docs/developing/oauth/).
 
 Run from the repository root with recent stable Rust (tested with 1.101), a C compiler and Bash.
 
